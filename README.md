@@ -1,4 +1,4 @@
-# 💰 Personal Finance Dashboard
+#  Personal Finance Dashboard
 
 A Personal Finance Dashboard built using Python and SQL.
 
