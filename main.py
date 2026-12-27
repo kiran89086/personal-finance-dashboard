@@ -1,4 +1,3 @@
-
 import streamlit as st
 import pandas as pd
 import sqlite3
@@ -56,12 +55,14 @@ conn.commit()
 st.title("💰 Personal Finance Dashboard")
 st.caption("Manage your money. Track your future.")
 
+
 # FETCH DATA
 def get_data():
     return pd.read_sql_query(
-        "SELECT * FROM transactions ORDER BY date DESC",
+        "SELECT * FROM transactions ORDER BY date DESC, id DESC",
         conn
     )
+
 
 df = get_data()
 
@@ -82,56 +83,46 @@ st.divider()
 # ADD TRANSACTION
 st.subheader("➕ Add Transaction")
 
-with st.form("transaction_form"):
+# Show success message after rerun
+if st.session_state.pop("added", False):
+    st.success("Transaction Added Successfully!")
+
+CATEGORIES = {
+    "Income": ["Salary", "Business", "Other"],
+    "Expense": ["Food", "Travel", "Shopping", "Education", "Bills", "Other"],
+}
+
+# Type is outside the form so the category list updates immediately
+transaction_type = st.selectbox("Transaction Type", ["Income", "Expense"])
+
+with st.form("transaction_form", clear_on_submit=True):
     col1, col2 = st.columns(2)
 
     with col1:
-        transaction_type = st.selectbox(
-            "Transaction Type",
-            ["Income", "Expense"]
-        )
-
-        category = st.selectbox(
-            "Category",
-            [
-                "Salary", "Business", "Food",
-                "Travel", "Shopping", "Education",
-                "Bills", "Other"
-            ]
-        )
+        category = st.selectbox("Category", CATEGORIES[transaction_type])
+        amount = st.number_input("Amount (₹)", min_value=1.0, step=100.0)
 
     with col2:
-        amount = st.number_input(
-            "Amount (₹)",
-            min_value=1.0,
-            step=100.0
-        )
-
-        transaction_date = st.date_input(
-            "Date",
-            value=date.today()
-        )
-
-    note = st.text_input("Description")
+        transaction_date = st.date_input("Date", value=date.today())
+        note = st.text_input("Description")
 
     submitted = st.form_submit_button("Add Transaction")
 
-    if submitted:
-        conn.execute("""
-            INSERT INTO transactions
-            (date, type, category, amount, note)
-            VALUES (?, ?, ?, ?, ?)
-        """, (
-            str(transaction_date),
-            transaction_type,
-            category,
-            amount,
-            note
-        ))
-
-        conn.commit()
-        st.success("Transaction Added Successfully!")
-        st.rerun()
+if submitted:
+    conn.execute("""
+        INSERT INTO transactions
+        (date, type, category, amount, note)
+        VALUES (?, ?, ?, ?, ?)
+    """, (
+        str(transaction_date),
+        transaction_type,
+        category,
+        amount,
+        note
+    ))
+    conn.commit()
+    st.session_state["added"] = True
+    st.rerun()
 
 st.divider()
 
@@ -168,7 +159,7 @@ with col2:
     if not df.empty:
         monthly = df.copy()
         monthly["date"] = pd.to_datetime(monthly["date"])
-        monthly["Month"] = monthly["date"].dt.strftime("%Y-%m")
+        monthly["Month"] = monthly["date"].dt.to_period("M")
 
         summary = monthly.pivot_table(
             index="Month",
@@ -176,7 +167,10 @@ with col2:
             values="amount",
             aggfunc="sum",
             fill_value=0
-        ).reset_index()
+        ).sort_index().reset_index()
+
+        # Label like "Dec 2026"
+        summary["Month"] = summary["Month"].dt.strftime("%b %Y")
 
         for col in ["Income", "Expense"]:
             if col not in summary.columns:
@@ -198,6 +192,9 @@ with col2:
             title="Monthly Comparison"
         )
 
+        # Treat month as text, so no 00:00:00 is shown
+        fig2.update_xaxes(type="category")
+
         fig2.update_layout(
             template="plotly_dark",
             paper_bgcolor="#0e1117",
@@ -214,17 +211,14 @@ st.divider()
 st.subheader("📋 Transaction History")
 
 if not df.empty:
-    st.dataframe(
-        df,
-        use_container_width=True,
-        hide_index=True
-    )
+    st.dataframe(df, use_container_width=True, hide_index=True)
 
-    if st.button("🗑️ Delete All Transactions"):
+    confirm = st.checkbox("I want to delete all transactions")
+
+    if st.button("🗑️ Delete All Transactions", disabled=not confirm):
         conn.execute("DELETE FROM transactions")
         conn.commit()
         st.rerun()
-
 else:
     st.info("No transactions yet. Add your first transaction!")
 
