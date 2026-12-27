@@ -11,28 +11,18 @@ st.set_page_config(
     layout="wide"
 )
 
-# DARK DESIGN
+# DESIGN (yellow + green)
 st.markdown("""
 <style>
-.stApp {
-    background-color: #0e1117;
-    color: white;
-}
+.stApp { background-color: #f7f7f2; }
+[data-testid="stSidebar"] { background-color: #ffd91a; }
 [data-testid="stMetric"] {
-    background-color: #1c2333;
-    padding: 20px;
-    border-radius: 12px;
-    border: 1px solid #30394b;
+    background: linear-gradient(90deg, #2e7d32, #f4d03f);
+    padding: 14px;
+    border-radius: 10px;
 }
-.stButton button {
-    background-color: #2563eb;
-    color: white;
-    border-radius: 8px;
-    width: 100%;
-}
-h1, h2, h3 {
-    color: #60a5fa;
-}
+[data-testid="stMetric"] * { color: white !important; }
+h1, h2, h3 { color: #1b5e20; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -66,17 +56,54 @@ def get_data():
 
 df = get_data()
 
-# CALCULATIONS
-income = df[df["type"] == "Income"]["amount"].sum()
-expenses = df[df["type"] == "Expense"]["amount"].sum()
-balance = income - expenses
+# SIDEBAR FILTERS
+st.sidebar.header("🔎 Filters")
+months = pd.to_datetime(df["date"]).dt.to_period("M")
+month_names = [m.strftime("%b %Y") for m in sorted(months.unique())]
+month_filter = st.sidebar.selectbox("Month", ["All"] + month_names)
+type_filter = st.sidebar.selectbox("Type", ["All", "Income", "Expense"])
+category_filter = st.sidebar.selectbox(
+    "Category", ["All"] + sorted(df["category"].unique().tolist())
+)
 
-# METRICS
-c1, c2, c3 = st.columns(3)
+view = df.copy()
+if month_filter != "All":
+    view = view[months.dt.strftime("%b %Y") == month_filter]
+if type_filter != "All":
+    view = view[view["type"] == type_filter]
+if category_filter != "All":
+    view = view[view["category"] == category_filter]
 
-c1.metric("💚 Total Income", f"₹{income:,.2f}")
-c2.metric("🔴 Total Expenses", f"₹{expenses:,.2f}")
-c3.metric("💰 Available Balance", f"₹{balance:,.2f}")
+# KPI CARDS
+income = view[view["type"] == "Income"]["amount"].sum()
+expenses = view[view["type"] == "Expense"]["amount"].sum()
+
+c1, c2, c3, c4 = st.columns(4)
+c1.metric("Total Income", f"₹{income:,.0f}")
+c2.metric("Total Expenses", f"₹{expenses:,.0f}")
+c3.metric("Balance", f"₹{income - expenses:,.0f}")
+c4.metric("Transactions", len(view))
+
+# SAMPLE DATA (only when database is empty)
+if df.empty and st.button("Load sample data"):
+    sample = []
+    for month, extra in [(10, 0), (11, 500), (12, 900)]:
+        day = f"2026-{month:02d}-"
+        sample += [
+            (day + "01", "Income", "Salary", 25000),
+            (day + "05", "Income", "Other", 2000 + extra),
+            (day + "06", "Expense", "Food", 4000 + extra),
+            (day + "08", "Expense", "Travel", 1500 + extra),
+            (day + "10", "Expense", "Bills", 3000),
+            (day + "12", "Expense", "Education", 3500),
+            (day + "15", "Expense", "Shopping", 2000 + extra),
+        ]
+    conn.executemany(
+        "INSERT INTO transactions (date, type, category, amount, note) "
+        "VALUES (?, ?, ?, ?, 'sample')", sample
+    )
+    conn.commit()
+    st.rerun()
 
 st.divider()
 
@@ -129,81 +156,47 @@ st.divider()
 # CHARTS
 st.subheader("📊 Financial Analysis")
 
-col1, col2 = st.columns(2)
+COLORS = ["#2e7d32", "#f4d03f", "#e8825a", "#66bb6a", "#f9a825", "#8d6e63"]
 
-with col1:
-    st.write("Expense by Category")
 
-    expense_df = df[df["type"] == "Expense"]
+def show(fig):
+    fig.update_layout(template="plotly_white", height=350)
+    st.plotly_chart(fig, use_container_width=True, theme=None)
 
-    if not expense_df.empty:
-        fig = px.pie(
-            expense_df,
-            names="category",
-            values="amount",
-            hole=0.5,
-            title="Expense Distribution"
-        )
-        fig.update_layout(
-            template="plotly_dark",
-            paper_bgcolor="#0e1117",
-            font_color="white"
-        )
-        st.plotly_chart(fig, use_container_width=True)
-    else:
-        st.info("No expense data available.")
 
-with col2:
-    st.write("Monthly Income vs Expenses")
+if view.empty:
+    st.info("No data for these filters.")
+else:
+    col1, col2, col3 = st.columns(3)
 
-    if not df.empty:
-        monthly = df.copy()
-        monthly["date"] = pd.to_datetime(monthly["date"])
-        monthly["Month"] = monthly["date"].dt.to_period("M")
+    for col, kind in [(col1, "Expense"), (col2, "Income")]:
+        part = view[view["type"] == kind]
+        with col:
+            if part.empty:
+                st.info(f"No {kind.lower()} data.")
+            else:
+                show(px.pie(part, names="category", values="amount", hole=0.6,
+                            title=f"{kind} by Category",
+                            color_discrete_sequence=COLORS))
 
-        summary = monthly.pivot_table(
-            index="Month",
-            columns="type",
-            values="amount",
-            aggfunc="sum",
-            fill_value=0
-        ).sort_index().reset_index()
+    with col3:
+        totals = view.groupby(["category", "type"], as_index=False)["amount"].sum()
+        show(px.bar(totals.sort_values("amount"), x="amount", y="category",
+                    color="type", orientation="h", text_auto=True,
+                    title="Amount by Category",
+                    color_discrete_map={"Income": "#2e7d32", "Expense": "#f4d03f"}))
 
-        # Label like "Dec 2026"
-        summary["Month"] = summary["Month"].dt.strftime("%b %Y")
-
-        for col in ["Income", "Expense"]:
-            if col not in summary.columns:
-                summary[col] = 0
-
-        chart_data = summary.melt(
-            id_vars="Month",
-            value_vars=["Income", "Expense"],
-            var_name="Type",
-            value_name="Amount"
-        )
-
-        fig2 = px.bar(
-            chart_data,
-            x="Month",
-            y="Amount",
-            color="Type",
-            barmode="group",
-            title="Monthly Comparison"
-        )
-
-        # Treat month as text, so no 00:00:00 is shown
-        fig2.update_xaxes(type="category")
-
-        fig2.update_layout(
-            template="plotly_dark",
-            paper_bgcolor="#0e1117",
-            font_color="white"
-        )
-
-        st.plotly_chart(fig2, use_container_width=True)
-    else:
-        st.info("No transaction data available.")
+    monthly = view.copy()
+    monthly["period"] = pd.to_datetime(monthly["date"]).dt.to_period("M")
+    summary = (monthly.groupby(["period", "type"], as_index=False)["amount"]
+               .sum().sort_values("period"))
+    summary["Month"] = summary["period"].dt.strftime("%b %Y")
+    fig = px.bar(summary.drop(columns="period"), x="Month", y="amount",
+                 color="type", barmode="group", text_auto=True,
+                 title="Monthly Income vs Expenses",
+                 color_discrete_map={"Income": "#2e7d32", "Expense": "#f4d03f"})
+    fig.update_xaxes(type="category")
+    show(fig)
 
 st.divider()
 
