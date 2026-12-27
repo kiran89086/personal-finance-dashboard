@@ -114,9 +114,7 @@ with st.form("transaction_form"):
 
     note = st.text_input("Description")
 
-    submitted = st.form_submit_button(
-        "Add Transaction"
-    )
+    submitted = st.form_submit_button("Add Transaction")
 
     if submitted:
         conn.execute("""
@@ -222,15 +220,6 @@ if not df.empty:
         hide_index=True
     )
 
-    csv = df.to_csv(index=False).encode("utf-8")
-
-    st.download_button(
-        "⬇️ Download CSV Report",
-        data=csv,
-        file_name="finance_report.csv",
-        mime="text/csv"
-    )
-
     if st.button("🗑️ Delete All Transactions"):
         conn.execute("DELETE FROM transactions")
         conn.commit()
@@ -241,4 +230,6 @@ else:
 
 st.divider()
 
-st.caption("Personal Finance Dashboard | Built with Python, SQL, Pandas & Streamlit")
+st.caption(
+    "Personal Finance Dashboard | Built with Python, SQL, Pandas & Streamlit"
+)
